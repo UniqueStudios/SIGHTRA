@@ -1,11 +1,9 @@
 import { useLocalSearchParams, useRouter } from "expo-router";
-import type { ComponentRef } from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
   Animated,
-  Pressable,
   ScrollView,
   StatusBar,
   StyleSheet,
@@ -15,15 +13,54 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import type { Account, NewTraining, TrainingRecord } from "@/lib/storage";
+import { BarChart } from "@/components/charts";
+import { NoteEditor } from "@/components/note-editor";
+import { RecordCard } from "@/components/record-card";
+import { SaveSheet } from "@/components/save-sheet";
+import { ScoringView } from "@/components/scoring-view";
+import { SeriesList } from "@/components/series-list";
+import { TimerScreenBody } from "@/components/timer-panel";
+import { useShotEditor } from "@/hooks/use-shot-editor";
+import {
+  INDOOR_ARROWS_PER_END,
+  INDOOR_GROUP_SIZE,
+  OUTDOOR_GROUP_SIZE,
+  RECORD_LABELS,
+  arrowGoals,
+  average,
+  endSizes,
+  formatDate,
+  indoorDistances,
+  indoorTargets,
+  newRecordLabels,
+  optionsFromMinimum,
+  outdoorDistances,
+  outdoorFaces,
+  personalRecords,
+  recentAverages,
+  recordGroupSize,
+  recordLabel,
+  recordMinimum,
+  shotFields,
+  shotsFromRecord,
+  summarize,
+  trainingStreaks,
+  weeklyArrows,
+} from "@/lib/archery";
 import {
   clearSession,
   deleteTraining,
   getAccount,
   getSession,
+  getTimerConfig,
   getTrainings,
+  saveTimerConfig,
   saveTraining,
+  updateTraining,
 } from "@/lib/storage";
+import type { Account, NewTraining, TrainingRecord } from "@/lib/storage";
+import { DEFAULT_TIMER_CONFIG } from "@/lib/timer";
+import type { TimerConfig } from "@/lib/timer";
 
 type Screen =
   | "home"
@@ -31,22 +68,20 @@ type Screen =
   | "counter"
   | "indoor"
   | "outdoor"
+  | "timer"
   | "stats"
+  | "detail"
+  | "edit"
   | "profile";
 type IndoorStage = "distance" | "target" | "scoring";
 type OutdoorStage = "distance" | "face" | "format" | "scoring";
 
-type ScoreOption = {
-  value: number;
-  label?: string;
-  color: string;
-  edge: string;
-  textColor: string;
+type PendingSave = {
+  key: number;
+  summary: string;
+  build: (meta: { note: string; tags: string[] }) => NewTraining;
+  after: () => void;
 };
-
-// ---------------------------------------------------------------------------
-// Sabitler
-// ---------------------------------------------------------------------------
 
 const confettiColors = [
   "#43A5FF",
@@ -57,423 +92,21 @@ const confettiColors = [
   "#A78BFA",
 ];
 
-// Dünya Okçuluk hedef renkleri: 10-9 sarı, 8-7 kırmızı, 6-5 mavi,
-// 4-3 siyah, 2-1 beyaz. Isabet etmeyen ok (M) 0 puandır.
-const scoreOptions: ScoreOption[] = [
-  { value: 10, color: "#F2C200", edge: "#A98A00", textColor: "#1A1400" },
-  { value: 9, color: "#F2C200", edge: "#A98A00", textColor: "#1A1400" },
-  { value: 8, color: "#E53935", edge: "#9A2420", textColor: "#FFFFFF" },
-  { value: 7, color: "#E53935", edge: "#9A2420", textColor: "#FFFFFF" },
-  { value: 6, color: "#1976D2", edge: "#0F4A87", textColor: "#FFFFFF" },
-  { value: 5, color: "#1976D2", edge: "#0F4A87", textColor: "#FFFFFF" },
-  { value: 4, color: "#2B2B2B", edge: "#6A6A6A", textColor: "#FFFFFF" },
-  { value: 3, color: "#2B2B2B", edge: "#6A6A6A", textColor: "#FFFFFF" },
-  { value: 2, color: "#F0F0F0", edge: "#A5A5A5", textColor: "#111111" },
-  { value: 1, color: "#F0F0F0", edge: "#A5A5A5", textColor: "#111111" },
-  {
-    value: 0,
-    label: "M",
-    color: "#8039B8",
-    edge: "#53247B",
-    textColor: "#FFFFFF",
-  },
-];
-
-const optionsFromMinimum = (minimum: number) =>
-  scoreOptions.filter(
-    (option) => option.value >= minimum || option.value === 0,
-  );
-
-const indoorDistances = [18, 20, 25, 30];
-
-const indoorTargets = [
-  { name: "3×20 cm Üçlü Hedef Kağıdı", minimum: 6 },
-  { name: "Las Vegas Hedef Kağıdı", minimum: 6 },
-  { name: "60 cm Çok Halkalı Hedef", minimum: 1 },
-  { name: "80 cm Çok Halkalı Hedef", minimum: 1 },
-];
-
-// Dış mekan: Dünya Okçuluk turlarında kullanılan mesafeler ve hedef yüzleri.
-const outdoorDistances = [
-  { value: 90, hint: "122 cm hedef", face: "122" },
-  { value: 70, hint: "Olimpik recurve mesafesi · 122 cm hedef", face: "122" },
-  { value: 60, hint: "122 cm hedef", face: "122" },
-  { value: 50, hint: "80 cm hedef · Barebow'da 122 cm", face: "80" },
-  { value: 30, hint: "80 cm hedef", face: "80" },
-];
-
-const outdoorFaces = [
-  {
-    id: "122",
-    title: "122 cm Hedef",
-    subtitle: "10 halka · 1–10 puan",
-    minimum: 1,
-  },
-  {
-    id: "80",
-    title: "80 cm Hedef",
-    subtitle: "10 halka · 1–10 puan",
-    minimum: 1,
-  },
-  {
-    id: "80-6",
-    title: "80 cm 6 Halkalı Hedef",
-    subtitle: "Sadece 5–10 puan bölgeleri",
-    minimum: 5,
-  },
-];
-
-const endSizes = [3, 6];
-const arrowGoals: (number | null)[] = [36, 72, null];
-
-const INDOOR_ARROWS_PER_END = 3;
-const INDOOR_GROUP_SIZE = 30;
-const OUTDOOR_GROUP_SIZE = 36;
-
-// ---------------------------------------------------------------------------
-// Yardımcılar
-// ---------------------------------------------------------------------------
-
-const sum = (values: number[]) =>
-  values.reduce((total, value) => total + value, 0);
-
-function chunk<T>(items: T[], size: number): T[][] {
-  const result: T[][] = [];
-  for (let index = 0; index < items.length; index += size) {
-    result.push(items.slice(index, index + size));
-  }
-  return result;
-}
-
-const average = (total: number, count: number) =>
-  count > 0 ? (total / count).toFixed(2) : "0.00";
-
-const formatDate = (iso: string) => {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "";
-
-  return date.toLocaleDateString("tr-TR", {
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  });
-};
-
-const confirmDiscard = (hasData: boolean, onConfirm: () => void) => {
+const confirmDiscard = (
+  hasData: boolean,
+  onConfirm: () => void,
+  message = "Antrenmanı kaydetmeden çıkarsan girdiğin puanlar silinecek.",
+) => {
   if (!hasData) {
     onConfirm();
     return;
   }
 
-  Alert.alert(
-    "Kaydedilmemiş puanlar",
-    "Antrenmanı kaydetmeden çıkarsan girdiğin puanlar silinecek.",
-    [
-      { text: "Devam Et", style: "cancel" },
-      { text: "Çık", style: "destructive", onPress: onConfirm },
-    ],
-  );
+  Alert.alert("Kaydedilmemiş değişiklikler", message, [
+    { text: "Devam Et", style: "cancel" },
+    { text: "Çık", style: "destructive", onPress: onConfirm },
+  ]);
 };
-
-// ---------------------------------------------------------------------------
-// Puan giriş ekranı (iç ve dış mekan ortak)
-//
-// Düzen üç sabit parçadan oluşur: üstte özet, ortada kayan seri listesi,
-// altta puan tuşları. Tuşlar listenin dışında olduğu için puan girildikçe
-// yerlerinden oynamaz.
-// ---------------------------------------------------------------------------
-
-type ScoringViewProps = {
-  heading: string;
-  info: string;
-  options: ScoreOption[];
-  scores: number[];
-  arrowsPerEnd: number;
-  groupSize: number;
-  goal: number | null;
-  topInset: number;
-  bottomInset: number;
-  onAdd: (value: number) => void;
-  onUndo: () => void;
-  onSave: () => void;
-  onBack: () => void;
-};
-
-function ScoringView({
-  heading,
-  info,
-  options,
-  scores,
-  arrowsPerEnd,
-  groupSize,
-  goal,
-  topInset,
-  bottomInset,
-  onAdd,
-  onUndo,
-  onSave,
-  onBack,
-}: ScoringViewProps) {
-  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-
-  const total = sum(scores);
-  const goalReached = goal !== null && scores.length >= goal;
-
-  const keysPerRow =
-    options.length <= 6 ? options.length : Math.ceil(options.length / 2);
-  const keyRows = chunk(options, keysPerRow);
-  const keyHeight = keyRows.length === 1 ? 64 : 54;
-
-  const groups = chunk(scores, groupSize);
-  const endsPerGroup = Math.ceil(groupSize / arrowsPerEnd);
-  const cellSize = arrowsPerEnd > 3 ? 28 : 32;
-
-  return (
-    <View style={styles.scoringScreen}>
-      <View style={[styles.scoringTop, { paddingTop: topInset + 8 }]}>
-        <View style={styles.scoringTopRow}>
-          <TouchableOpacity onPress={onBack} style={styles.scoringBack}>
-            <Text style={styles.backText}>← Geri</Text>
-          </TouchableOpacity>
-
-          <Text style={styles.scoringHeading}>{heading}</Text>
-
-          <View style={styles.scoringBackSpacer} />
-        </View>
-
-        <Text style={styles.scoringInfo} numberOfLines={1}>
-          {info}
-        </Text>
-
-        <View style={styles.scoreSummary}>
-          <View style={styles.summaryBox}>
-            <Text style={styles.summaryLabel}>TOPLAM</Text>
-            <Text style={styles.summaryValue}>{total}</Text>
-          </View>
-
-          <View style={styles.summaryBox}>
-            <Text style={styles.summaryLabel}>ORTALAMA</Text>
-            <Text style={styles.summaryValue}>
-              {average(total, scores.length)}
-            </Text>
-          </View>
-
-          <View
-            style={[styles.summaryBox, goalReached && styles.summaryBoxDone]}
-          >
-            <Text style={styles.summaryLabel}>OK</Text>
-            <Text style={styles.summaryValue}>
-              {scores.length}
-              {goal !== null ? `/${goal}` : ""}
-            </Text>
-          </View>
-        </View>
-      </View>
-
-      <ScrollView
-        ref={scrollRef}
-        style={styles.scoringList}
-        contentContainerStyle={styles.scoringListContent}
-        showsVerticalScrollIndicator={false}
-        onContentSizeChange={() =>
-          scrollRef.current?.scrollToEnd({ animated: true })
-        }
-      >
-        {scores.length === 0 && (
-          <View style={styles.emptyCardInline}>
-            <Text style={styles.emptyTitle}>Henüz puan girilmedi</Text>
-            <Text style={styles.emptyDescription}>
-              İlk okun için aşağıdaki puan tuşlarından birine dokun.
-            </Text>
-          </View>
-        )}
-
-        {groups.map((groupScores, groupIndex) => (
-          <View key={groupIndex} style={styles.setCard}>
-            <View style={styles.setHeader}>
-              <Text style={styles.setTitle}>SET {groupIndex + 1}</Text>
-              <Text style={styles.setTotal}>{sum(groupScores)} PUAN</Text>
-            </View>
-
-            {chunk(groupScores, arrowsPerEnd).map((endScores, rowIndex) => (
-              <View key={rowIndex} style={styles.seriesRow}>
-                <Text style={styles.seriesNumber}>
-                  {groupIndex * endsPerGroup + rowIndex + 1}.
-                </Text>
-
-                <View style={styles.seriesArrows}>
-                  {endScores.map((score, arrowIndex) => {
-                    const option = scoreOptions.find(
-                      (item) => item.value === score,
-                    );
-
-                    return (
-                      <View
-                        key={arrowIndex}
-                        style={[
-                          styles.seriesScore,
-                          {
-                            width: cellSize,
-                            height: cellSize,
-                            backgroundColor: option?.color ?? "#26354B",
-                          },
-                        ]}
-                      >
-                        <Text
-                          style={{
-                            color: option?.textColor ?? "#FFFFFF",
-                            fontWeight: "800",
-                          }}
-                        >
-                          {score === 0 ? "M" : score}
-                        </Text>
-                      </View>
-                    );
-                  })}
-
-                  {Array.from(
-                    { length: arrowsPerEnd - endScores.length },
-                    (_, index) => (
-                      <View
-                        key={`empty-${index}`}
-                        style={[
-                          styles.emptySeriesScore,
-                          { width: cellSize, height: cellSize },
-                        ]}
-                      />
-                    ),
-                  )}
-                </View>
-
-                <Text style={styles.seriesTotal}>{sum(endScores)}</Text>
-              </View>
-            ))}
-          </View>
-        ))}
-
-        {goalReached && (
-          <Text style={styles.goalDoneText}>
-            ✦ HEDEF OK SAYISINA ULAŞTIN · ANTRENMANI KAYDET ✦
-          </Text>
-        )}
-      </ScrollView>
-
-      <View style={[styles.keypad, { paddingBottom: bottomInset + 12 }]}>
-        {keyRows.map((row, rowIndex) => (
-          <View key={rowIndex} style={styles.keyRow}>
-            {row.map((option) => (
-              <Pressable
-                key={option.value}
-                disabled={goalReached}
-                onPress={() => onAdd(option.value)}
-                style={({ pressed }) => [
-                  styles.key,
-                  {
-                    height: keyHeight,
-                    backgroundColor: option.color,
-                    borderBottomColor: option.edge,
-                  },
-                  pressed && styles.keyPressed,
-                  goalReached && styles.keyDisabled,
-                ]}
-              >
-                <Text style={[styles.keyText, { color: option.textColor }]}>
-                  {option.label ?? option.value}
-                </Text>
-              </Pressable>
-            ))}
-
-            {Array.from({ length: keysPerRow - row.length }, (_, index) => (
-              <View key={`spacer-${index}`} style={styles.keySpacer} />
-            ))}
-          </View>
-        ))}
-
-        <View style={styles.keypadActions}>
-          <TouchableOpacity
-            style={[styles.undoButton, scores.length === 0 && styles.dimmed]}
-            onPress={onUndo}
-            disabled={scores.length === 0}
-          >
-            <Text style={styles.undoText}>↶ Geri Al</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.saveButton, scores.length === 0 && styles.dimmed]}
-            onPress={onSave}
-            disabled={scores.length === 0}
-          >
-            <Text style={styles.saveText}>ANTRENMANI KAYDET</Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-    </View>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Kayıt kartı
-// ---------------------------------------------------------------------------
-
-function RecordCard({
-  record,
-  onDelete,
-}: {
-  record: TrainingRecord;
-  onDelete: (record: TrainingRecord) => void;
-}) {
-  const isTechnical = record.type === "technical";
-
-  const title =
-    record.type === "indoor"
-      ? "İç Mekan"
-      : record.type === "outdoor"
-        ? "Dış Mekan"
-        : "Teknik Antrenman";
-
-  const icon =
-    record.type === "indoor" ? "⌂" : record.type === "outdoor" ? "☀" : "◎";
-
-  const meta = isTechnical
-    ? formatDate(record.createdAt)
-    : `${record.distance} m · ${record.target} · ${formatDate(record.createdAt)}`;
-
-  return (
-    <View style={styles.recordCard}>
-      <View style={styles.recordIcon}>
-        <Text style={styles.recordIconText}>{icon}</Text>
-      </View>
-
-      <View style={styles.recordInfo}>
-        <Text style={styles.recordTitle}>{title}</Text>
-        <Text style={styles.recordMeta} numberOfLines={2}>
-          {meta}
-        </Text>
-      </View>
-
-      <View style={styles.recordScore}>
-        {isTechnical ? (
-          <>
-            <Text style={styles.recordScoreValue}>{record.arrowCount}</Text>
-            <Text style={styles.recordScoreLabel}>OK</Text>
-          </>
-        ) : (
-          <>
-            <Text style={styles.recordScoreValue}>{record.total}</Text>
-            <Text style={styles.recordScoreLabel}>
-              {record.arrowCount} OK · ORT.{" "}
-              {average(record.total, record.arrowCount)}
-            </Text>
-          </>
-        )}
-
-        <TouchableOpacity onPress={() => onDelete(record)} hitSlop={10}>
-          <Text style={styles.recordDelete}>Sil</Text>
-        </TouchableOpacity>
-      </View>
-    </View>
-  );
-}
 
 // ---------------------------------------------------------------------------
 // Ana bileşen
@@ -494,16 +127,19 @@ export default function Dashboard() {
   const [username, setUsername] = useState<string | null>(null);
   const [account, setAccount] = useState<Account | null>(null);
   const [records, setRecords] = useState<TrainingRecord[]>([]);
+  const [timerConfig, setTimerConfig] = useState<TimerConfig>(
+    DEFAULT_TIMER_CONFIG,
+  );
   const [loading, setLoading] = useState(true);
 
   const [screen, setScreen] = useState<Screen>("home");
   const [arrowCount, setArrowCount] = useState(0);
+  const [pendingSave, setPendingSave] = useState<PendingSave | null>(null);
 
   // İç mekan
   const [indoorStage, setIndoorStage] = useState<IndoorStage>("distance");
   const [indoorDistance, setIndoorDistance] = useState<number | null>(null);
   const [indoorTarget, setIndoorTarget] = useState("");
-  const [indoorScores, setIndoorScores] = useState<number[]>([]);
 
   // Dış mekan
   const [outdoorStage, setOutdoorStage] = useState<OutdoorStage>("distance");
@@ -511,14 +147,25 @@ export default function Dashboard() {
   const [outdoorFaceId, setOutdoorFaceId] = useState<string | null>(null);
   const [outdoorArrowsPerEnd, setOutdoorArrowsPerEnd] = useState(6);
   const [outdoorGoal, setOutdoorGoal] = useState<number | null>(72);
-  const [outdoorScores, setOutdoorScores] = useState<number[]>([]);
+
+  // Kayıt ayrıntısı
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [detailBack, setDetailBack] = useState<Screen>("home");
+  const [detailNote, setDetailNote] = useState("");
+  const [detailTags, setDetailTags] = useState<string[]>([]);
+
+  const [timerBack, setTimerBack] = useState<Screen>("home");
+
+  const indoor = useShotEditor();
+  const outdoor = useShotEditor(outdoorGoal);
+  const edit = useShotEditor();
 
   const [confettiValues] = useState(() =>
     Array.from({ length: 28 }, () => new Animated.Value(0)),
   );
   const savingRef = useRef(false);
 
-  // Hesabı ve kayıtlı antrenmanları yükle
+  // Hesabı, kayıtlı antrenmanları ve süre ayarlarını yükle
   useEffect(() => {
     let active = true;
 
@@ -531,9 +178,10 @@ export default function Dashboard() {
           return;
         }
 
-        const [loadedAccount, loadedRecords] = await Promise.all([
+        const [loadedAccount, loadedRecords, loadedTimer] = await Promise.all([
           getAccount(key),
           getTrainings(key),
+          getTimerConfig().catch(() => DEFAULT_TIMER_CONFIG),
         ]);
 
         if (!active) return;
@@ -547,6 +195,7 @@ export default function Dashboard() {
         setAccount(loadedAccount);
         setUsername(loadedAccount.username);
         setRecords(loadedRecords);
+        setTimerConfig(loadedTimer);
       } catch {
         if (active) {
           if (paramUsername) setUsername(paramUsername);
@@ -566,67 +215,70 @@ export default function Dashboard() {
 
   const name = account?.displayName || paramUsername || "Okçu";
 
-  const stats = useMemo(() => {
-    const scored = records.filter(
-      (record) => record.type !== "technical" && record.arrowCount > 0,
-    );
+  const stats = useMemo(() => summarize(records), [records]);
+  const pr = useMemo(() => personalRecords(records), [records]);
+  const streaks = useMemo(() => trainingStreaks(records), [records]);
+  const averages = useMemo(() => recentAverages(records, 12), [records]);
+  const weekly = useMemo(() => weeklyArrows(records, 8), [records]);
 
-    const best =
-      scored.length > 0
-        ? Math.max(...scored.map((record) => record.total / record.arrowCount))
-        : null;
+  const openTimer = (from: Screen) => {
+    setTimerBack(from);
+    setScreen("timer");
+  };
 
-    return {
-      totalArrows: sum(records.map((record) => record.arrowCount)),
-      trainingCount: records.length,
-      indoorCount: records.filter((record) => record.type === "indoor").length,
-      outdoorCount: records.filter((record) => record.type === "outdoor")
-        .length,
-      technicalCount: records.filter((record) => record.type === "technical")
-        .length,
-      bestAverage: best === null ? "–" : best.toFixed(2),
-    };
-  }, [records]);
+  const handleTimerChange = (config: TimerConfig) => {
+    setTimerConfig(config);
+    saveTimerConfig(config).catch(() => {});
+  };
 
   // KAYIT İŞLEMLERİ
 
   const persistRecord = async (training: NewTraining) => {
-    if (!username || savingRef.current) return false;
+    if (!username || savingRef.current) return null;
 
     savingRef.current = true;
 
     try {
       const saved = await saveTraining(username, training);
       setRecords((previous) => [saved, ...previous]);
-      return true;
+      return saved;
     } catch {
       Alert.alert(
         "Kayıt başarısız",
         "Antrenman kaydedilemedi. Lütfen tekrar dene.",
       );
-      return false;
+      return null;
     } finally {
       savingRef.current = false;
     }
   };
 
-  const handleDeleteRecord = (record: TrainingRecord) => {
-    if (!username) return;
+  /** Not ve etiket panelini açar; onaylanınca kaydeder. */
+  const requestSave = (
+    summary: string,
+    build: PendingSave["build"],
+    after: () => void,
+  ) => setPendingSave({ key: Date.now(), summary, build, after });
 
-    Alert.alert("Kaydı sil", "Bu antrenman kaydı kalıcı olarak silinecek.", [
-      { text: "Vazgeç", style: "cancel" },
-      {
-        text: "Sil",
-        style: "destructive",
-        onPress: async () => {
-          try {
-            setRecords(await deleteTraining(username, record.id));
-          } catch {
-            Alert.alert("Hata", "Kayıt silinemedi.");
-          }
-        },
-      },
-    ]);
+  const confirmSave = async (meta: { note: string; tags: string[] }) => {
+    if (!pendingSave) return;
+
+    const { build, after, summary } = pendingSave;
+    const previous = records;
+    const saved = await persistRecord(build(meta));
+
+    if (!saved) return;
+
+    const labels =
+      saved.type === "technical" ? [] : newRecordLabels(previous, saved);
+
+    setPendingSave(null);
+    after();
+
+    Alert.alert(
+      labels.length > 0 ? "🏆 Yeni rekor!" : "Antrenman kaydedildi",
+      labels.length > 0 ? labels.join("\n") : summary,
+    );
   };
 
   const handleLogout = () => {
@@ -644,6 +296,81 @@ export default function Dashboard() {
         },
       },
     ]);
+  };
+
+  // KAYIT AYRINTISI VE DÜZENLEME
+
+  const detailRecord = records.find((record) => record.id === detailId) ?? null;
+
+  const openDetail = (record: TrainingRecord, back: Screen) => {
+    setDetailId(record.id);
+    setDetailBack(back);
+    setDetailNote(record.note ?? "");
+    setDetailTags(record.tags ?? []);
+    setScreen("detail");
+  };
+
+  const detailDirty =
+    detailRecord !== null &&
+    (detailNote.trim() !== (detailRecord.note ?? "") ||
+      JSON.stringify(detailTags) !== JSON.stringify(detailRecord.tags ?? []));
+
+  const saveDetailNote = async () => {
+    if (!username || !detailRecord) return;
+
+    try {
+      const next = await updateTraining(username, detailRecord.id, {
+        note: detailNote.trim() || undefined,
+        tags: detailTags,
+      });
+      setRecords(next);
+      Alert.alert("Kaydedildi", "Not ve etiketler güncellendi.");
+    } catch {
+      Alert.alert("Hata", "Not kaydedilemedi.");
+    }
+  };
+
+  const deleteDetailRecord = () => {
+    if (!username || !detailRecord) return;
+
+    Alert.alert("Kaydı sil", "Bu antrenman kaydı kalıcı olarak silinecek.", [
+      { text: "Vazgeç", style: "cancel" },
+      {
+        text: "Sil",
+        style: "destructive",
+        onPress: async () => {
+          try {
+            setRecords(await deleteTraining(username, detailRecord.id));
+            setScreen(detailBack);
+          } catch {
+            Alert.alert("Hata", "Kayıt silinemedi.");
+          }
+        },
+      },
+    ]);
+  };
+
+  const openEdit = (record: TrainingRecord) => {
+    edit.reset(shotsFromRecord(record));
+    setScreen("edit");
+  };
+
+  const editChanged =
+    detailRecord !== null &&
+    JSON.stringify(edit.shots) !==
+      JSON.stringify(shotsFromRecord(detailRecord));
+
+  const saveEdit = async () => {
+    if (!username || !detailRecord || edit.shots.length === 0) return;
+
+    try {
+      setRecords(
+        await updateTraining(username, detailRecord.id, shotFields(edit.shots)),
+      );
+      setScreen("detail");
+    } catch {
+      Alert.alert("Hata", "Değişiklikler kaydedilemedi.");
+    }
   };
 
   // TEKNİK ANTRENMAN
@@ -669,9 +396,7 @@ export default function Dashboard() {
     if (nextCount % 60 === 0) playConfetti();
   };
 
-  const undoArrow = () => {
-    setArrowCount((previous) => Math.max(0, previous - 1));
-  };
+  const undoArrow = () => setArrowCount((previous) => Math.max(0, previous - 1));
 
   const resetCounter = () => {
     Alert.alert(
@@ -691,30 +416,35 @@ export default function Dashboard() {
     );
   };
 
-  const saveCounter = async () => {
+  const saveCounter = () => {
     if (arrowCount === 0) return;
 
-    const saved = await persistRecord({
-      type: "technical",
-      distance: null,
-      target: "Teknik Antrenman",
-      arrowsPerEnd: 0,
-      scores: [],
-      arrowCount,
-      total: 0,
-    });
+    const count = arrowCount;
 
-    if (saved) {
-      Alert.alert("Antrenman kaydedildi", `${arrowCount} ok kaydedildi.`);
-      setArrowCount(0);
-      setScreen("home");
-    }
+    requestSave(
+      `${count} ok`,
+      (meta) => ({
+        type: "technical",
+        distance: null,
+        target: "Teknik Antrenman",
+        arrowsPerEnd: 0,
+        scores: [],
+        arrowCount: count,
+        total: 0,
+        note: meta.note || undefined,
+        tags: meta.tags,
+      }),
+      () => {
+        setArrowCount(0);
+        setScreen("home");
+      },
+    );
   };
 
   // İÇ MEKAN ANTRENMANI
 
   const startIndoor = () => {
-    setIndoorScores([]);
+    indoor.reset();
     setIndoorDistance(null);
     setIndoorTarget("");
     setIndoorStage("distance");
@@ -727,36 +457,36 @@ export default function Dashboard() {
     } else if (indoorStage === "target") {
       setIndoorStage("distance");
     } else {
-      confirmDiscard(indoorScores.length > 0, () => {
-        setIndoorScores([]);
+      confirmDiscard(indoor.shots.length > 0, () => {
+        indoor.reset();
         setIndoorStage("target");
       });
     }
   };
 
-  const saveIndoor = async () => {
-    if (indoorScores.length === 0 || indoorDistance === null) return;
+  const saveIndoor = () => {
+    if (indoor.shots.length === 0 || indoorDistance === null) return;
 
-    const total = sum(indoorScores);
+    const fields = shotFields(indoor.shots);
+    const distance = indoorDistance;
+    const target = indoorTarget;
 
-    const saved = await persistRecord({
-      type: "indoor",
-      distance: indoorDistance,
-      target: indoorTarget,
-      arrowsPerEnd: INDOOR_ARROWS_PER_END,
-      scores: indoorScores,
-      arrowCount: indoorScores.length,
-      total,
-    });
-
-    if (saved) {
-      Alert.alert(
-        "Antrenman kaydedildi",
-        `${indoorScores.length} ok · ${total} puan`,
-      );
-      setIndoorScores([]);
-      setScreen("home");
-    }
+    requestSave(
+      `${fields.arrowCount} ok · ${fields.total} puan`,
+      (meta) => ({
+        type: "indoor",
+        distance,
+        target,
+        arrowsPerEnd: INDOOR_ARROWS_PER_END,
+        ...fields,
+        note: meta.note || undefined,
+        tags: meta.tags,
+      }),
+      () => {
+        indoor.reset();
+        setScreen("home");
+      },
+    );
   };
 
   // DIŞ MEKAN ANTRENMANI
@@ -764,7 +494,7 @@ export default function Dashboard() {
   const outdoorFace = outdoorFaces.find((face) => face.id === outdoorFaceId);
 
   const startOutdoor = () => {
-    setOutdoorScores([]);
+    outdoor.reset();
     setOutdoorDistance(null);
     setOutdoorFaceId(null);
     setOutdoorStage("distance");
@@ -786,42 +516,43 @@ export default function Dashboard() {
     } else if (outdoorStage === "format") {
       setOutdoorStage("face");
     } else {
-      confirmDiscard(outdoorScores.length > 0, () => {
-        setOutdoorScores([]);
+      confirmDiscard(outdoor.shots.length > 0, () => {
+        outdoor.reset();
         setOutdoorStage("format");
       });
     }
   };
 
-  const saveOutdoor = async () => {
+  const saveOutdoor = () => {
     if (
-      outdoorScores.length === 0 ||
+      outdoor.shots.length === 0 ||
       outdoorDistance === null ||
       !outdoorFace
     ) {
       return;
     }
 
-    const total = sum(outdoorScores);
+    const fields = shotFields(outdoor.shots);
+    const distance = outdoorDistance;
+    const target = outdoorFace.title;
+    const perEnd = outdoorArrowsPerEnd;
 
-    const saved = await persistRecord({
-      type: "outdoor",
-      distance: outdoorDistance,
-      target: outdoorFace.title,
-      arrowsPerEnd: outdoorArrowsPerEnd,
-      scores: outdoorScores,
-      arrowCount: outdoorScores.length,
-      total,
-    });
-
-    if (saved) {
-      Alert.alert(
-        "Antrenman kaydedildi",
-        `${outdoorScores.length} ok · ${total} puan`,
-      );
-      setOutdoorScores([]);
-      setScreen("home");
-    }
+    requestSave(
+      `${fields.arrowCount} ok · ${fields.total} puan`,
+      (meta) => ({
+        type: "outdoor",
+        distance,
+        target,
+        arrowsPerEnd: perEnd,
+        ...fields,
+        note: meta.note || undefined,
+        tags: meta.tags,
+      }),
+      () => {
+        outdoor.reset();
+        setScreen("home");
+      },
+    );
   };
 
   // ORTAK GÖRÜNÜMLER
@@ -882,6 +613,24 @@ export default function Dashboard() {
     </View>
   );
 
+  const renderPageHeader = (
+    title: string,
+    description: string,
+    onBack?: () => void,
+  ) => (
+    <View style={[styles.pageHeader, { paddingTop: topPad }]}>
+      {onBack && (
+        <TouchableOpacity onPress={onBack} style={styles.backButton}>
+          <Text style={styles.backText}>← Geri</Text>
+        </TouchableOpacity>
+      )}
+
+      <Text style={styles.brand}>SIGHTRA</Text>
+      <Text style={styles.pageTitle}>{title}</Text>
+      {!!description && <Text style={styles.pageDescription}>{description}</Text>}
+    </View>
+  );
+
   const renderNavigation = () => {
     const bottom = Math.max(insets.bottom, 8);
 
@@ -921,7 +670,11 @@ export default function Dashboard() {
     );
   };
 
-  const renderRecordList = (list: TrainingRecord[], emptyText: string) =>
+  const renderRecordList = (
+    list: TrainingRecord[],
+    emptyText: string,
+    back: Screen,
+  ) =>
     list.length === 0 ? (
       <View style={styles.emptyCard}>
         <Text style={styles.emptyIcon}>◎</Text>
@@ -933,10 +686,30 @@ export default function Dashboard() {
         <RecordCard
           key={record.id}
           record={record}
-          onDelete={handleDeleteRecord}
+          onPress={(item) => openDetail(item, back)}
         />
       ))
     );
+
+  const renderOptionCard = (
+    icon: string,
+    title: string,
+    description: string,
+    onPress: () => void,
+  ) => (
+    <TouchableOpacity
+      style={styles.optionCard}
+      onPress={onPress}
+      activeOpacity={0.8}
+    >
+      <Text style={styles.optionIcon}>{icon}</Text>
+      <View style={styles.optionInfo}>
+        <Text style={styles.optionTitle}>{title}</Text>
+        <Text style={styles.optionDescription}>{description}</Text>
+      </View>
+      <Text style={styles.arrow}>→</Text>
+    </TouchableOpacity>
+  );
 
   if (loading) {
     return (
@@ -957,6 +730,9 @@ export default function Dashboard() {
   const recommendedFace = outdoorDistances.find(
     (item) => item.value === outdoorDistance,
   )?.face;
+
+  const detailIsScored = detailRecord !== null && detailRecord.type !== "technical";
+  const detailXCount = detailRecord?.innerTens?.length ?? 0;
 
   return (
     <View style={styles.container}>
@@ -1029,6 +805,25 @@ export default function Dashboard() {
             <Text style={styles.arrow}>→</Text>
           </TouchableOpacity>
 
+          <TouchableOpacity
+            style={[styles.trainingCard, styles.trainingCardPlain]}
+            onPress={() => openTimer("home")}
+            activeOpacity={0.8}
+          >
+            <View style={[styles.trainingIcon, styles.trainingIconPlain]}>
+              <Text style={styles.trainingIconText}>⏱</Text>
+            </View>
+
+            <View style={styles.trainingInfo}>
+              <Text style={styles.trainingTitle}>Süre Sayacı</Text>
+              <Text style={styles.trainingDescription}>
+                Kornalı hazırlık ve atış süresi.
+              </Text>
+            </View>
+
+            <Text style={styles.arrow}>→</Text>
+          </TouchableOpacity>
+
           <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Son Antrenmanlar</Text>
 
@@ -1044,6 +839,7 @@ export default function Dashboard() {
           {renderRecordList(
             records.slice(0, 5),
             "İlk antrenmanını kaydettiğinde burada görüntülenecek.",
+            "home",
           )}
 
           <View style={styles.bottomSpace} />
@@ -1054,64 +850,50 @@ export default function Dashboard() {
 
       {screen === "menu" && (
         <ScrollView showsVerticalScrollIndicator={false}>
-          <View style={[styles.pageHeader, { paddingTop: topPad }]}>
-            <TouchableOpacity
-              onPress={() => setScreen("home")}
-              style={styles.backButton}
-            >
-              <Text style={styles.backText}>← Geri</Text>
-            </TouchableOpacity>
+          {renderPageHeader(
+            "Antrenman Türü",
+            "Gerçekleştireceğin antrenmanı seç.",
+            () => setScreen("home"),
+          )}
 
-            <Text style={styles.brand}>SIGHTRA</Text>
-            <Text style={styles.pageTitle}>Antrenman Türü</Text>
-            <Text style={styles.pageDescription}>
-              Gerçekleştireceğin antrenmanı seç.
-            </Text>
-          </View>
-
-          <TouchableOpacity
-            style={styles.optionCard}
-            onPress={startIndoor}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.optionIcon}>⌂</Text>
-            <View style={styles.optionInfo}>
-              <Text style={styles.optionTitle}>İç Mekan</Text>
-              <Text style={styles.optionDescription}>Salon antrenmanları</Text>
-            </View>
-            <Text style={styles.arrow}>→</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.optionCard}
-            onPress={startOutdoor}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.optionIcon}>☀</Text>
-            <View style={styles.optionInfo}>
-              <Text style={styles.optionTitle}>Dış Mekan</Text>
-              <Text style={styles.optionDescription}>
-                Açık alan antrenmanları
-              </Text>
-            </View>
-            <Text style={styles.arrow}>→</Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={styles.optionCard}
-            onPress={() => setScreen("counter")}
-            activeOpacity={0.8}
-          >
-            <Text style={styles.optionIcon}>◎</Text>
-            <View style={styles.optionInfo}>
-              <Text style={styles.optionTitle}>Teknik Antrenman</Text>
-              <Text style={styles.optionDescription}>
-                Ok sayacı ve teknik çalışmalar
-              </Text>
-            </View>
-            <Text style={styles.arrow}>→</Text>
-          </TouchableOpacity>
+          {renderOptionCard("⌂", "İç Mekan", "Salon antrenmanları", startIndoor)}
+          {renderOptionCard(
+            "☀",
+            "Dış Mekan",
+            "Açık alan antrenmanları",
+            startOutdoor,
+          )}
+          {renderOptionCard(
+            "◎",
+            "Teknik Antrenman",
+            "Ok sayacı ve teknik çalışmalar",
+            () => setScreen("counter"),
+          )}
+          {renderOptionCard(
+            "⏱",
+            "Süre Sayacı",
+            "Kornalı hazırlık ve atış süresi",
+            () => openTimer("menu"),
+          )}
         </ScrollView>
+      )}
+
+      {/* SÜRE SAYACI */}
+
+      {screen === "timer" && (
+        <View style={styles.flexFill}>
+          {renderPageHeader(
+            "Süre Sayacı",
+            "2 korna, hazırlık, 1 korna, atış, 3 korna.",
+            () => setScreen(timerBack),
+          )}
+
+          <TimerScreenBody
+            config={timerConfig}
+            onChange={handleTimerChange}
+            bottomInset={insets.bottom}
+          />
+        </View>
       )}
 
       {/* TEKNİK ANTRENMAN */}
@@ -1128,10 +910,14 @@ export default function Dashboard() {
           <View style={styles.counterHeader}>
             <TouchableOpacity
               onPress={() =>
-                confirmDiscard(arrowCount > 0, () => {
-                  setArrowCount(0);
-                  setScreen("menu");
-                })
+                confirmDiscard(
+                  arrowCount > 0,
+                  () => {
+                    setArrowCount(0);
+                    setScreen("menu");
+                  },
+                  "Kaydetmeden çıkarsan ok sayın silinecek.",
+                )
               }
               style={styles.backButton}
             >
@@ -1281,16 +1067,23 @@ export default function Dashboard() {
           heading="İÇ MEKAN ANTRENMANI"
           info={`${indoorDistance} METRE  •  ${indoorTarget}`}
           options={indoorOptions}
-          scores={indoorScores}
+          shots={indoor.shots}
           arrowsPerEnd={INDOOR_ARROWS_PER_END}
           groupSize={INDOOR_GROUP_SIZE}
           goal={null}
+          selectedIndex={indoor.selected}
           topInset={insets.top}
           bottomInset={insets.bottom}
-          onAdd={(value) => setIndoorScores((previous) => [...previous, value])}
-          onUndo={() => setIndoorScores((previous) => previous.slice(0, -1))}
+          onSelect={indoor.setSelected}
+          onAdd={indoor.press}
+          onUndo={indoor.remove}
           onSave={saveIndoor}
           onBack={handleIndoorBack}
+          timer={{
+            config: timerConfig,
+            onChange: handleTimerChange,
+            suggestedPresetId: "rank3",
+          }}
         />
       )}
 
@@ -1369,7 +1162,7 @@ export default function Dashboard() {
               <Text style={styles.groupLabel}>SERİ BAŞINA OK</Text>
               <View style={styles.chipRow}>
                 {endSizes.map((size) => (
-                  <Pressable
+                  <TouchableOpacity
                     key={size}
                     style={[
                       styles.chip,
@@ -1385,7 +1178,7 @@ export default function Dashboard() {
                     >
                       {size} OK
                     </Text>
-                  </Pressable>
+                  </TouchableOpacity>
                 ))}
               </View>
 
@@ -1394,7 +1187,7 @@ export default function Dashboard() {
               </Text>
               <View style={styles.chipRow}>
                 {arrowGoals.map((goal) => (
-                  <Pressable
+                  <TouchableOpacity
                     key={goal ?? "free"}
                     style={[
                       styles.chip,
@@ -1410,7 +1203,7 @@ export default function Dashboard() {
                     >
                       {goal === null ? "SERBEST" : `${goal} OK`}
                     </Text>
-                  </Pressable>
+                  </TouchableOpacity>
                 ))}
               </View>
 
@@ -1418,15 +1211,15 @@ export default function Dashboard() {
                 outdoorFaceId === "122" &&
                 outdoorGoal === 72 && (
                   <Text style={styles.formatNote}>
-                    Olimpik recurve sıralama turu: 70 m, 122 cm hedef, 72 ok. En
-                    yüksek puan 720&apos;dir.
+                    Olimpik recurve sıralama turu: 70 m, 122 cm hedef, 72 ok.
+                    En yüksek puan 720&apos;dir.
                   </Text>
                 )}
 
               <TouchableOpacity
                 style={styles.startButton}
                 onPress={() => {
-                  setOutdoorScores([]);
+                  outdoor.reset();
                   setOutdoorStage("scoring");
                 }}
               >
@@ -1444,22 +1237,23 @@ export default function Dashboard() {
           heading="DIŞ MEKAN ANTRENMANI"
           info={`${outdoorDistance} METRE  •  ${outdoorFace.title}  •  ${outdoorArrowsPerEnd} OK/SERİ`}
           options={optionsFromMinimum(outdoorFace.minimum)}
-          scores={outdoorScores}
+          shots={outdoor.shots}
           arrowsPerEnd={outdoorArrowsPerEnd}
           groupSize={OUTDOOR_GROUP_SIZE}
           goal={outdoorGoal}
+          selectedIndex={outdoor.selected}
           topInset={insets.top}
           bottomInset={insets.bottom}
-          onAdd={(value) =>
-            setOutdoorScores((previous) =>
-              outdoorGoal !== null && previous.length >= outdoorGoal
-                ? previous
-                : [...previous, value],
-            )
-          }
-          onUndo={() => setOutdoorScores((previous) => previous.slice(0, -1))}
+          onSelect={outdoor.setSelected}
+          onAdd={outdoor.press}
+          onUndo={outdoor.remove}
           onSave={saveOutdoor}
           onBack={handleOutdoorBack}
+          timer={{
+            config: timerConfig,
+            onChange: handleTimerChange,
+            suggestedPresetId: outdoorArrowsPerEnd === 6 ? "rank6" : "rank3",
+          }}
         />
       )}
 
@@ -1467,13 +1261,10 @@ export default function Dashboard() {
 
       {screen === "stats" && (
         <ScrollView showsVerticalScrollIndicator={false}>
-          <View style={[styles.pageHeader, { paddingTop: topPad }]}>
-            <Text style={styles.brand}>SIGHTRA</Text>
-            <Text style={styles.pageTitle}>İstatistikler</Text>
-            <Text style={styles.pageDescription}>
-              Tüm antrenman kayıtların bu cihazda saklanır.
-            </Text>
-          </View>
+          {renderPageHeader(
+            "İstatistikler",
+            "Tüm antrenman kayıtların bu cihazda saklanır.",
+          )}
 
           <View style={styles.stats}>
             <View style={styles.statCard}>
@@ -1508,26 +1299,229 @@ export default function Dashboard() {
           </View>
 
           <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Gelişim</Text>
+          </View>
+
+          <View style={styles.chartCard}>
+            <Text style={styles.chartTitle}>OK BAŞINA ORTALAMA · SON 12 ANTRENMAN</Text>
+            {averages.length === 0 ? (
+              <Text style={styles.chartEmpty}>
+                Puan girdiğin antrenmanlar burada grafik olarak görünür.
+              </Text>
+            ) : (
+              <BarChart data={averages} max={10} decimals={1} />
+            )}
+          </View>
+
+          <View style={styles.chartCard}>
+            <Text style={styles.chartTitle}>HAFTALIK ATIŞ · SON 8 HAFTA</Text>
+            {weekly.every((item) => item.value === 0) ? (
+              <Text style={styles.chartEmpty}>
+                Haftalık atış sayın burada görünür.
+              </Text>
+            ) : (
+              <BarChart
+                data={weekly}
+                max={Math.max(...weekly.map((item) => item.value), 1)}
+                color="#06D6A0"
+              />
+            )}
+          </View>
+
+          <View style={styles.sectionHeader}>
+            <Text style={styles.sectionTitle}>Kişisel Rekorlar</Text>
+          </View>
+
+          <View style={styles.prCard}>
+            {RECORD_LABELS.map(({ key, text, decimals }) => {
+              const best = pr[key];
+
+              return (
+                <View key={key} style={styles.prRow}>
+                  <View style={styles.flexFill}>
+                    <Text style={styles.prLabel}>{text}</Text>
+                    <Text style={styles.prMeta}>
+                      {best
+                        ? `${recordLabel(best.record)} · ${formatDate(best.record.createdAt)}`
+                        : "Henüz yok"}
+                    </Text>
+                  </View>
+                  <Text style={styles.prValue}>
+                    {best ? best.value.toFixed(decimals) : "–"}
+                  </Text>
+                </View>
+              );
+            })}
+
+            <View style={styles.prRow}>
+              <View style={styles.flexFill}>
+                <Text style={styles.prLabel}>Toplam X · 10</Text>
+                <Text style={styles.prMeta}>Tüm puanlı antrenmanlar</Text>
+              </View>
+              <Text style={styles.prValue}>
+                {stats.totalX} · {stats.totalTens}
+              </Text>
+            </View>
+
+            <View style={[styles.prRow, styles.prRowLast]}>
+              <View style={styles.flexFill}>
+                <Text style={styles.prLabel}>Üst üste antrenman günü</Text>
+                <Text style={styles.prMeta}>
+                  En uzun seri: {streaks.longest} gün · Toplam{" "}
+                  {streaks.trainingDays} gün
+                </Text>
+              </View>
+              <Text style={styles.prValue}>{streaks.current}</Text>
+            </View>
+          </View>
+
+          <View style={styles.sectionHeader}>
             <Text style={styles.sectionTitle}>Tüm Kayıtlar</Text>
           </View>
 
           {renderRecordList(
             records,
             "Kaydettiğin antrenmanlar burada listelenir.",
+            "stats",
           )}
 
           <View style={styles.bottomSpace} />
         </ScrollView>
       )}
 
+      {/* KAYIT AYRINTISI */}
+
+      {screen === "detail" && detailRecord && (
+        <ScrollView
+          keyboardShouldPersistTaps="handled"
+          showsVerticalScrollIndicator={false}
+        >
+          {renderPageHeader(
+            recordLabel(detailRecord),
+            detailRecord.type === "technical"
+              ? formatDate(detailRecord.createdAt)
+              : `${detailRecord.distance} m · ${detailRecord.target} · ${formatDate(detailRecord.createdAt)}`,
+            () => setScreen(detailBack),
+          )}
+
+          <View style={styles.stats}>
+            {detailIsScored ? (
+              <>
+                <View style={styles.statCardCompact}>
+                  <Text style={styles.statValueSmall}>{detailRecord.total}</Text>
+                  <Text style={styles.statLabel}>PUAN</Text>
+                </View>
+                <View style={styles.statCardCompact}>
+                  <Text style={styles.statValueSmall}>
+                    {average(detailRecord.total, detailRecord.arrowCount)}
+                  </Text>
+                  <Text style={styles.statLabel}>ORT.</Text>
+                </View>
+                <View style={styles.statCardCompact}>
+                  <Text style={styles.statValueSmall}>
+                    {detailRecord.arrowCount}
+                  </Text>
+                  <Text style={styles.statLabel}>OK</Text>
+                </View>
+                <View style={styles.statCardCompact}>
+                  <Text style={[styles.statValueSmall, styles.xValue]}>
+                    {detailXCount}
+                  </Text>
+                  <Text style={styles.statLabel}>X</Text>
+                </View>
+              </>
+            ) : (
+              <View style={styles.statCard}>
+                <Text style={styles.statValueSmall}>
+                  {detailRecord.arrowCount}
+                </Text>
+                <Text style={styles.statLabel}>ATILAN OK</Text>
+              </View>
+            )}
+          </View>
+
+          {detailIsScored && (
+            <View style={styles.detailSeries}>
+              <SeriesList
+                shots={shotsFromRecord(detailRecord)}
+                arrowsPerEnd={detailRecord.arrowsPerEnd}
+                groupSize={recordGroupSize(detailRecord)}
+              />
+            </View>
+          )}
+
+          <View style={styles.detailSection}>
+            <NoteEditor
+              note={detailNote}
+              tags={detailTags}
+              onChangeNote={setDetailNote}
+              onChangeTags={setDetailTags}
+            />
+
+            {detailDirty && (
+              <TouchableOpacity
+                style={styles.startButton}
+                onPress={saveDetailNote}
+              >
+                <Text style={styles.saveText}>NOTU KAYDET</Text>
+              </TouchableOpacity>
+            )}
+
+            {detailIsScored && (
+              <TouchableOpacity
+                style={styles.outlineButton}
+                onPress={() => openEdit(detailRecord)}
+              >
+                <Text style={styles.outlineText}>OKLARI DÜZENLE</Text>
+              </TouchableOpacity>
+            )}
+
+            <TouchableOpacity
+              style={styles.deleteButton}
+              onPress={deleteDetailRecord}
+            >
+              <Text style={styles.logoutText}>KAYDI SİL</Text>
+            </TouchableOpacity>
+          </View>
+
+          <View style={styles.bottomSpace} />
+        </ScrollView>
+      )}
+
+      {/* KAYIT DÜZENLEME */}
+
+      {screen === "edit" && detailRecord && detailIsScored && (
+        <ScoringView
+          heading="KAYDI DÜZENLE"
+          info={`${detailRecord.distance} METRE  •  ${detailRecord.target}`}
+          options={optionsFromMinimum(recordMinimum(detailRecord))}
+          shots={edit.shots}
+          arrowsPerEnd={detailRecord.arrowsPerEnd}
+          groupSize={recordGroupSize(detailRecord)}
+          goal={null}
+          selectedIndex={edit.selected}
+          topInset={insets.top}
+          bottomInset={insets.bottom}
+          saveLabel="DEĞİŞİKLİKLERİ KAYDET"
+          onSelect={edit.setSelected}
+          onAdd={edit.press}
+          onUndo={edit.remove}
+          onSave={saveEdit}
+          onBack={() =>
+            confirmDiscard(
+              editChanged,
+              () => setScreen("detail"),
+              "Kaydetmeden çıkarsan yaptığın değişiklikler silinecek.",
+            )
+          }
+        />
+      )}
+
       {/* PROFİL */}
 
       {screen === "profile" && (
         <ScrollView showsVerticalScrollIndicator={false}>
-          <View style={[styles.pageHeader, { paddingTop: topPad }]}>
-            <Text style={styles.brand}>SIGHTRA</Text>
-            <Text style={styles.pageTitle}>Profil</Text>
-          </View>
+          {renderPageHeader("Profil", "")}
 
           <View style={styles.profileCard}>
             <View style={styles.profileAvatar}>
@@ -1570,6 +1564,16 @@ export default function Dashboard() {
       )}
 
       {showNavigation && renderNavigation()}
+
+      {pendingSave && (
+        <SaveSheet
+          key={pendingSave.key}
+          summary={pendingSave.summary}
+          bottomInset={insets.bottom}
+          onCancel={() => setPendingSave(null)}
+          onConfirm={confirmSave}
+        />
+      )}
     </View>
   );
 }
@@ -1754,14 +1758,6 @@ const styles = StyleSheet.create({
   },
   emptyCard: {
     marginHorizontal: 24,
-    backgroundColor: "#101827",
-    borderRadius: 15,
-    borderWidth: 1,
-    borderColor: "#26354B",
-    padding: 25,
-    alignItems: "center",
-  },
-  emptyCardInline: {
     backgroundColor: "#101827",
     borderRadius: 15,
     borderWidth: 1,
@@ -1994,7 +1990,6 @@ const styles = StyleSheet.create({
   },
   confettiLayer: {
     ...StyleSheet.absoluteFill,
-
     zIndex: 10,
   },
   confettiPiece: {
@@ -2111,285 +2106,6 @@ const styles = StyleSheet.create({
     marginTop: 28,
   },
 
-  // PUAN GİRİŞ EKRANI
-
-  scoringScreen: {
-    flex: 1,
-  },
-  scoringTop: {
-    paddingHorizontal: 24,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#1C293B",
-  },
-  scoringTopRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "space-between",
-  },
-  scoringBack: {
-    paddingVertical: 8,
-    paddingRight: 12,
-    minWidth: 70,
-  },
-  scoringBackSpacer: {
-    minWidth: 70,
-  },
-  scoringHeading: {
-    color: "#8492A8",
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 2,
-  },
-  scoringInfo: {
-    color: "#657991",
-    fontSize: 11,
-    fontWeight: "700",
-    textAlign: "center",
-    marginTop: 2,
-  },
-  scoreSummary: {
-    flexDirection: "row",
-    gap: 10,
-    marginTop: 12,
-  },
-  summaryBox: {
-    flex: 1,
-    backgroundColor: "#101827",
-    borderWidth: 1,
-    borderColor: "#26354B",
-    borderRadius: 14,
-    padding: 12,
-  },
-  summaryBoxDone: {
-    borderColor: "#06D6A0",
-  },
-  summaryLabel: {
-    color: "#8492A8",
-    fontSize: 9,
-    fontWeight: "700",
-    letterSpacing: 1,
-  },
-  summaryValue: {
-    color: "#FFFFFF",
-    fontSize: 22,
-    fontWeight: "900",
-    marginTop: 6,
-    fontVariant: ["tabular-nums"],
-  },
-  scoringList: {
-    flex: 1,
-  },
-  scoringListContent: {
-    paddingHorizontal: 24,
-    paddingTop: 14,
-    paddingBottom: 20,
-  },
-  setCard: {
-    backgroundColor: "#101827",
-    borderWidth: 1,
-    borderColor: "#26354B",
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 14,
-  },
-  setHeader: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: "#26354B",
-    marginBottom: 5,
-  },
-  setTitle: {
-    color: "#43A5FF",
-    fontSize: 13,
-    fontWeight: "900",
-  },
-  setTotal: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "800",
-  },
-  seriesRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    paddingVertical: 9,
-    borderBottomWidth: 1,
-    borderBottomColor: "#1C293B",
-  },
-  seriesNumber: {
-    color: "#8492A8",
-    width: 30,
-    fontSize: 11,
-    fontWeight: "700",
-  },
-  seriesArrows: {
-    flex: 1,
-    flexDirection: "row",
-    gap: 6,
-  },
-  seriesScore: {
-    borderRadius: 8,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  emptySeriesScore: {
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: "#34445A",
-    borderStyle: "dashed",
-  },
-  seriesTotal: {
-    color: "#FFFFFF",
-    width: 35,
-    textAlign: "right",
-    fontSize: 14,
-    fontWeight: "900",
-  },
-  goalDoneText: {
-    color: "#06D6A0",
-    fontSize: 11,
-    fontWeight: "800",
-    letterSpacing: 1,
-    textAlign: "center",
-    marginTop: 6,
-  },
-
-  // PUAN TUŞLARI (ekranın altına sabit)
-
-  keypad: {
-    paddingHorizontal: 24,
-    paddingTop: 12,
-    borderTopWidth: 1,
-    borderTopColor: "#26354B",
-    backgroundColor: "#0D1523",
-    gap: 8,
-  },
-  keyRow: {
-    flexDirection: "row",
-    gap: 8,
-  },
-  key: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    borderRadius: 14,
-    borderWidth: 1,
-    borderColor: "rgba(255,255,255,0.16)",
-    borderBottomWidth: 4,
-  },
-  keyPressed: {
-    transform: [{ scale: 0.93 }],
-    opacity: 0.85,
-  },
-  keyDisabled: {
-    opacity: 0.35,
-  },
-  keySpacer: {
-    flex: 1,
-  },
-  keyText: {
-    fontSize: 22,
-    fontWeight: "900",
-  },
-  keypadActions: {
-    flexDirection: "row",
-    gap: 8,
-    marginTop: 4,
-  },
-  undoButton: {
-    flex: 1,
-    height: 48,
-    backgroundColor: "#101827",
-    borderWidth: 1,
-    borderColor: "#26354B",
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  undoText: {
-    color: "#AABBD0",
-    fontSize: 12,
-    fontWeight: "700",
-  },
-  saveButton: {
-    flex: 2,
-    height: 48,
-    backgroundColor: "#1976E8",
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  saveText: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "800",
-    letterSpacing: 1.5,
-  },
-
-  // KAYIT KARTLARI
-
-  recordCard: {
-    marginHorizontal: 24,
-    marginBottom: 10,
-    backgroundColor: "#101827",
-    borderWidth: 1,
-    borderColor: "#26354B",
-    borderRadius: 14,
-    padding: 14,
-    flexDirection: "row",
-    alignItems: "center",
-  },
-  recordIcon: {
-    width: 40,
-    height: 40,
-    borderRadius: 12,
-    backgroundColor: "#142B47",
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  recordIconText: {
-    color: "#43A5FF",
-    fontSize: 20,
-  },
-  recordInfo: {
-    flex: 1,
-    marginLeft: 12,
-  },
-  recordTitle: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  recordMeta: {
-    color: "#8492A8",
-    fontSize: 10,
-    marginTop: 4,
-    lineHeight: 15,
-  },
-  recordScore: {
-    alignItems: "flex-end",
-    marginLeft: 8,
-  },
-  recordScoreValue: {
-    color: "#FFFFFF",
-    fontSize: 20,
-    fontWeight: "900",
-  },
-  recordScoreLabel: {
-    color: "#657991",
-    fontSize: 9,
-    marginTop: 2,
-  },
-  recordDelete: {
-    color: "#EF476F",
-    fontSize: 10,
-    fontWeight: "700",
-    marginTop: 6,
-  },
-
   // İSTATİSTİK VE PROFİL
 
   breakdownCard: {
@@ -2474,5 +2190,126 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: "800",
     letterSpacing: 1.5,
+  },
+
+  // YENİ: ortak
+  saveText: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "800",
+    letterSpacing: 1.5,
+  },
+  trainingCardPlain: {
+    backgroundColor: "#101827",
+    borderColor: "#26354B",
+    marginTop: -14,
+  },
+  trainingIconPlain: {
+    backgroundColor: "#142B47",
+  },
+  statCardCompact: {
+    flex: 1,
+    backgroundColor: "#101827",
+    borderWidth: 1,
+    borderColor: "#26354B",
+    borderRadius: 15,
+    paddingVertical: 14,
+    paddingHorizontal: 12,
+  },
+  xValue: {
+    color: "#FFD84D",
+  },
+
+  // YENİ: grafikler ve rekorlar
+  chartCard: {
+    marginHorizontal: 24,
+    marginBottom: 14,
+    backgroundColor: "#101827",
+    borderWidth: 1,
+    borderColor: "#26354B",
+    borderRadius: 15,
+    padding: 16,
+  },
+  chartTitle: {
+    color: "#8EA6C5",
+    fontSize: 9,
+    fontWeight: "700",
+    letterSpacing: 1.2,
+    marginBottom: 16,
+  },
+  chartEmpty: {
+    color: "#657991",
+    fontSize: 11,
+    lineHeight: 17,
+  },
+  prCard: {
+    marginHorizontal: 24,
+    marginBottom: 20,
+    backgroundColor: "#101827",
+    borderWidth: 1,
+    borderColor: "#26354B",
+    borderRadius: 15,
+    paddingHorizontal: 16,
+  },
+  prRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingVertical: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: "#1C293B",
+  },
+  prRowLast: {
+    borderBottomWidth: 0,
+  },
+  prLabel: {
+    color: "#FFFFFF",
+    fontSize: 13,
+    fontWeight: "700",
+  },
+  prMeta: {
+    color: "#657991",
+    fontSize: 10,
+    marginTop: 4,
+  },
+  prValue: {
+    color: "#43A5FF",
+    fontSize: 20,
+    fontWeight: "900",
+    marginLeft: 10,
+  },
+
+  // YENİ: kayıt ayrıntısı
+  detailSeries: {
+    paddingHorizontal: 24,
+  },
+  detailSection: {
+    paddingHorizontal: 24,
+    paddingTop: 6,
+  },
+  outlineButton: {
+    height: 52,
+    marginTop: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#23518A",
+    backgroundColor: "#12243B",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  outlineText: {
+    color: "#43A5FF",
+    fontSize: 12,
+    fontWeight: "800",
+    letterSpacing: 1.5,
+  },
+  deleteButton: {
+    height: 52,
+    marginTop: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: "#5B2A3A",
+    backgroundColor: "#1A0F18",
+    alignItems: "center",
+    justifyContent: "center",
   },
 });

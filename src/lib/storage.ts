@@ -1,6 +1,9 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Crypto from "expo-crypto";
 
+import { normalizeTimerConfig } from "./timer";
+import type { TimerConfig } from "./timer";
+
 // ---------------------------------------------------------------------------
 // Tipler
 // ---------------------------------------------------------------------------
@@ -24,13 +27,18 @@ export type TrainingRecord = {
   distance: number | null;
   target: string;
   arrowsPerEnd: number;
-  /** Her okun puanı (M = 0). Teknik antrenmanda boş. */
+  /** Her okun puanı (M = 0, X = 10). Teknik antrenmanda boş. */
   scores: number[];
+  /** X (iç 10) olan okların `scores` içindeki sıra numaraları */
+  innerTens?: number[];
   arrowCount: number;
   total: number;
+  note?: string;
+  tags?: string[];
 };
 
 export type NewTraining = Omit<TrainingRecord, "id" | "createdAt">;
+export type TrainingPatch = Partial<Omit<TrainingRecord, "id" | "createdAt" | "type">>;
 
 export type AuthResult =
   | { ok: true; account: Account }
@@ -42,6 +50,7 @@ export type AuthResult =
 
 const ACCOUNTS_KEY = "sightra:accounts";
 const SESSION_KEY = "sightra:session";
+const TIMER_KEY = "sightra:timer-config";
 const trainingsKey = (username: string) => `sightra:trainings:${username}`;
 
 type AccountMap = Record<string, Account>;
@@ -169,6 +178,21 @@ export async function saveTraining(
   return record;
 }
 
+/** Var olan bir kaydın alanlarını günceller, güncel listeyi döndürür. */
+export async function updateTraining(
+  username: string,
+  id: string,
+  patch: TrainingPatch,
+): Promise<TrainingRecord[]> {
+  const list = await getTrainings(username);
+  const next = list.map((record) =>
+    record.id === id ? { ...record, ...patch } : record,
+  );
+
+  await writeJson(trainingsKey(username), next);
+  return next;
+}
+
 export async function deleteTraining(
   username: string,
   id: string,
@@ -177,4 +201,17 @@ export async function deleteTraining(
   const next = list.filter((record) => record.id !== id);
   await writeJson(trainingsKey(username), next);
   return next;
+}
+
+// ---------------------------------------------------------------------------
+// Süre sistemi ayarları (cihaza özel, hesaptan bağımsız)
+// ---------------------------------------------------------------------------
+
+export async function getTimerConfig(): Promise<TimerConfig> {
+  const stored = await readJson<Partial<TimerConfig> | null>(TIMER_KEY, null);
+  return normalizeTimerConfig(stored);
+}
+
+export async function saveTimerConfig(config: TimerConfig): Promise<void> {
+  await writeJson(TIMER_KEY, config);
 }
