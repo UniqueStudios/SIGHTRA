@@ -1,6 +1,8 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import * as Crypto from "expo-crypto";
 
+import { normalizePlan } from "./plan";
+import type { WeeklyPlan } from "./plan";
 import { normalizeTimerConfig } from "./timer";
 import type { TimerConfig } from "./timer";
 
@@ -214,4 +216,18 @@ export async function getTimerConfig(): Promise<TimerConfig> {
 
 export async function saveTimerConfig(config: TimerConfig): Promise<void> {
   await writeJson(TIMER_KEY, config);
+}
+
+// ---------------------------------------------------------------------------
+// Haftalık program (hesaba özel)
+// ---------------------------------------------------------------------------
+
+const planKey = (username: string) => `sightra:plan:${username}`;
+
+export async function getPlan(username: string): Promise<WeeklyPlan> {
+  return normalizePlan(await readJson<unknown>(planKey(username), null));
+}
+
+export async function savePlan(username: string, plan: WeeklyPlan): Promise<void> {
+  await writeJson(planKey(username), plan);
 }

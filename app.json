@@ -28,27 +28,23 @@
       [
         "expo-splash-screen",
         {
-          "backgroundColor": "#000613",
+          "backgroundColor": "#090E18",
           "image": "./assets/images/splash-icon.png",
           "imageWidth": 200
         }
       ],
-      "expo-audio"
+      [
+        "expo-image-picker",
+        {
+          "cameraPermission": "SIGHTRA, dijital hakem için şüpheli okun fotoğrafını çekmek üzere kameranı kullanır.",
+          "photosPermission": "SIGHTRA, dijital hakem için galerinden fotoğraf seçmene izin verir.",
+          "microphonePermission": false
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,
       "reactCompiler": true
-    },
-    "extra": {
-      "router": {
-        "asyncRoutes": {
-          "web": true
-        }
-      },
-      "eas": {
-        "projectId": "10e66077-4826-4963-b370-93c2179c065e"
-      }
-    },
-    "owner": "unique-studios"
+    }
   }
 }

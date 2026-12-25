@@ -22,6 +22,7 @@ export function useShootingTimer(config: TimerConfig) {
 
   const [phase, setPhase] = useState<TimerPhase>("idle");
   const [seconds, setSeconds] = useState(0);
+  const [fraction, setFraction] = useState(0);
 
   const planRef = useRef<TimerPlan | null>(null);
   const startedAtRef = useRef(0);
@@ -70,6 +71,8 @@ export function useShootingTimer(config: TimerConfig) {
     const state = phaseAt(plan, elapsed);
     setPhase(state.phase);
     setSeconds(state.seconds);
+    // Halka göstergesi için %0,5 adımlarla yuvarla, gereksiz yeniden çizim olmasın.
+    setFraction(Math.round(state.fraction * 200) / 200);
 
     if (elapsed >= plan.endMs) stopLoop();
   }, [playHorn, stopLoop]);
@@ -92,6 +95,7 @@ export function useShootingTimer(config: TimerConfig) {
     player.pause();
     setPhase("idle");
     setSeconds(0);
+    setFraction(0);
   }, [player, stopLoop]);
 
   const testHorn = useCallback(() => playHorn(true, false), [playHorn]);
@@ -100,5 +104,5 @@ export function useShootingTimer(config: TimerConfig) {
 
   const running = phase === "prep" || phase === "shoot" || phase === "warn";
 
-  return { phase, seconds, running, start, stop, testHorn };
+  return { phase, seconds, fraction, running, start, stop, testHorn };
 }

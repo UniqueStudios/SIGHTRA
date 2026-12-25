@@ -1,6 +1,11 @@
+import { useMemo } from "react";
 import { Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 
+import { Txt } from "@/components/ui";
 import { TAG_OPTIONS } from "@/lib/archery";
+import { fonts, radius, space } from "@/theme/palette";
+import type { Palette } from "@/theme/palette";
+import { useTheme } from "@/theme/theme";
 
 type Props = {
   note: string;
@@ -10,39 +15,34 @@ type Props = {
 };
 
 export function NoteEditor({ note, tags, onChangeNote, onChangeTags }: Props) {
+  const { c } = useTheme();
+  const s = useMemo(() => makeStyles(c), [c]);
+
   const toggle = (tag: string) =>
-    onChangeTags(
-      tags.includes(tag) ? tags.filter((item) => item !== tag) : [...tags, tag],
-    );
+    onChangeTags(tags.includes(tag) ? tags.filter((item) => item !== tag) : [...tags, tag]);
 
   return (
     <View>
-      <Text style={styles.label}>NOT</Text>
+      <Txt v="label" style={s.label}>Not</Txt>
       <TextInput
-        style={styles.input}
+        style={s.input}
         value={note}
         onChangeText={onChangeNote}
         placeholder="Rüzgar, his, ekipman değişikliği..."
-        placeholderTextColor="#657087"
+        placeholderTextColor={c.textMuted}
         multiline
         maxLength={280}
         textAlignVertical="top"
       />
 
-      <Text style={[styles.label, styles.labelSpaced]}>ETİKETLER</Text>
-      <View style={styles.tags}>
+      <Txt v="label" style={[s.label, s.labelSpaced]}>Etiketler</Txt>
+      <View style={s.tags}>
         {TAG_OPTIONS.map((tag) => {
           const active = tags.includes(tag);
 
           return (
-            <Pressable
-              key={tag}
-              onPress={() => toggle(tag)}
-              style={[styles.tag, active && styles.tagActive]}
-            >
-              <Text style={[styles.tagText, active && styles.tagTextActive]}>
-                {tag}
-              </Text>
+            <Pressable key={tag} onPress={() => toggle(tag)} style={[s.tag, active && s.tagActive]}>
+              <Text style={[s.tagText, active && s.tagTextActive]}>{tag}</Text>
             </Pressable>
           );
         })}
@@ -51,35 +51,31 @@ export function NoteEditor({ note, tags, onChangeNote, onChangeTags }: Props) {
   );
 }
 
-const styles = StyleSheet.create({
-  label: {
-    color: "#8EA6C5",
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 1.5,
-    marginBottom: 10,
-  },
-  labelSpaced: { marginTop: 18 },
-  input: {
-    minHeight: 84,
-    borderWidth: 1,
-    borderColor: "#26354B",
-    borderRadius: 12,
-    backgroundColor: "#101827",
-    padding: 14,
-    color: "#FFFFFF",
-    fontSize: 14,
-  },
-  tags: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  tag: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 18,
-    borderWidth: 1,
-    borderColor: "#26354B",
-    backgroundColor: "#101827",
-  },
-  tagActive: { borderColor: "#258BFF", backgroundColor: "#12243B" },
-  tagText: { color: "#8492A8", fontSize: 12, fontWeight: "600" },
-  tagTextActive: { color: "#FFFFFF" },
-});
+const makeStyles = (c: Palette) =>
+  StyleSheet.create({
+    label: { marginBottom: space.sm },
+    labelSpaced: { marginTop: space.lg },
+    input: {
+      minHeight: 84,
+      borderWidth: 1,
+      borderColor: c.border,
+      borderRadius: radius.md,
+      backgroundColor: c.surface,
+      padding: space.md,
+      color: c.text,
+      fontFamily: fonts.tech.regular,
+      fontSize: 14,
+      lineHeight: 20,
+    },
+    tags: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
+    tag: {
+      paddingHorizontal: space.md,
+      paddingVertical: 8,
+      borderRadius: radius.md - 2,
+      borderWidth: 1,
+      borderColor: c.border,
+    },
+    tagActive: { borderColor: c.blue, backgroundColor: c.blueSoft },
+    tagText: { fontFamily: fonts.ui.medium, fontSize: 12, color: c.textMuted },
+    tagTextActive: { fontFamily: fonts.ui.bold, color: c.blue },
+  });

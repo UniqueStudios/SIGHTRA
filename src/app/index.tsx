@@ -1,37 +1,21 @@
 import { useRouter } from "expo-router";
-import { useEffect, useState } from "react";
-import {
-  ActivityIndicator,
-  Image,
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
-  ScrollView,
-  StatusBar,
-  StyleSheet,
-  Text,
-  TextInput,
-  TouchableOpacity,
-  View,
-} from "react-native";
+import { useEffect, useMemo, useState } from "react";
+import { Image, Keyboard, KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, TextInput, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import {
-  getAccount,
-  getSession,
-  loginAccount,
-  registerAccount,
-} from "@/lib/storage";
+import { Icon } from "@/components/icons";
+import { TargetLoader, TargetMark } from "@/components/target-art";
+import { Button, Txt } from "@/components/ui";
+import { getAccount, getSession, loginAccount, registerAccount } from "@/lib/storage";
+import { fonts, space } from "@/theme/palette";
+import type { Palette } from "@/theme/palette";
+import { useTheme } from "@/theme/theme";
 
 type Mode = "login" | "register";
 
 const USERNAME_PATTERN = /^[A-Za-z0-9ğüşöçıİĞÜŞÖÇ_.-]+$/;
 
-const validate = (
-  mode: Mode,
-  username: string,
-  password: string,
-  confirm: string,
-): string | null => {
+const validate = (mode: Mode, username: string, password: string, confirm: string): string | null => {
   const name = username.trim();
 
   if (!name) return "Kullanıcı adını gir.";
@@ -49,14 +33,18 @@ const validate = (
   return null;
 };
 
-export default function HomeScreen() {
+export default function LoginScreen() {
   const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const { c } = useTheme();
+  const s = useMemo(() => makeStyles(c), [c]);
 
   const [mode, setMode] = useState<Mode>("login");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [focused, setFocused] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(true);
@@ -70,12 +58,7 @@ export default function HomeScreen() {
         const key = await getSession();
 
         if (key && (await getAccount(key))) {
-          if (active) {
-            router.replace({
-              pathname: "/dashboard",
-              params: { username: key },
-            });
-          }
+          if (active) router.replace({ pathname: "/dashboard", params: { username: key } });
           return;
         }
       } catch {
@@ -113,19 +96,14 @@ export default function HomeScreen() {
 
     try {
       const result =
-        mode === "login"
-          ? await loginAccount(username, password)
-          : await registerAccount(username, password);
+        mode === "login" ? await loginAccount(username, password) : await registerAccount(username, password);
 
       if (!result.ok) {
         setError(result.error);
         return;
       }
 
-      router.replace({
-        pathname: "/dashboard",
-        params: { username: result.account.username },
-      });
+      router.replace({ pathname: "/dashboard", params: { username: result.account.username } });
     } catch {
       setError("İşlem tamamlanamadı. Lütfen tekrar dene.");
     } finally {
@@ -135,286 +113,167 @@ export default function HomeScreen() {
 
   if (checking) {
     return (
-      <View style={[styles.container, styles.centered]}>
-        <StatusBar barStyle="light-content" />
-        <ActivityIndicator color="#43A5FF" size="large" />
+      <View style={[s.screen, s.centered]}>
+        <TargetLoader />
       </View>
     );
   }
 
   const isRegister = mode === "register";
 
+  const field = (id: string) => [s.input, focused === id && s.inputFocused];
+
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : undefined}
-    >
-      <StatusBar barStyle="light-content" />
+    <KeyboardAvoidingView style={s.screen} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <View style={s.art} pointerEvents="none">
+        <TargetMark size={430} rings={7} color={c.ring} strokeWidth={1} ticks dot />
+      </View>
 
       <ScrollView
-        contentContainerStyle={styles.content}
+        contentContainerStyle={[s.content, { paddingTop: insets.top + space.xxl, paddingBottom: insets.bottom + space.xl }]}
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.logoContainer}>
-          <Image
-            source={require("@/assets/images/logo.png")}
-            style={styles.logo}
-          />
-
-          <Text style={styles.brand}>SIGHTRA</Text>
-          <Text style={styles.tagline}>OKÇULUK PERFORMANS SİSTEMİ</Text>
-        </View>
-
-        <View style={styles.modeSwitch}>
-          <TouchableOpacity
-            style={[styles.modeTab, !isRegister && styles.modeTabActive]}
-            onPress={() => switchMode("login")}
-          >
-            <Text
-              style={[styles.modeText, !isRegister && styles.modeTextActive]}
-            >
-              Giriş Yap
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.modeTab, isRegister && styles.modeTabActive]}
-            onPress={() => switchMode("register")}
-          >
-            <Text
-              style={[styles.modeText, isRegister && styles.modeTextActive]}
-            >
-              Kayıt Ol
-            </Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.heading}>
-          <Text style={styles.welcome}>
-            {isRegister ? "Hesap oluştur." : "Hoş geldin, okçu."}
-          </Text>
-          <Text style={styles.description}>
-            {isRegister
-              ? "Hesabın ve antrenman kayıtların bu cihazda saklanır."
-              : "Devam etmek için hesabınla giriş yap."}
-          </Text>
-        </View>
-
-        <View style={styles.form}>
-          <Text style={styles.label}>KULLANICI ADI</Text>
-          <TextInput
-            style={styles.input}
-            placeholder="Kullanıcı adını gir"
-            placeholderTextColor="#657087"
-            value={username}
-            onChangeText={setUsername}
-            autoCapitalize="none"
-            autoCorrect={false}
-            maxLength={24}
-            returnKeyType="next"
-          />
-
-          <View style={styles.labelRow}>
-            <Text style={styles.label}>ŞİFRE</Text>
-            <TouchableOpacity onPress={() => setShowPassword((value) => !value)}>
-              <Text style={styles.toggleText}>
-                {showPassword ? "GİZLE" : "GÖSTER"}
-              </Text>
-            </TouchableOpacity>
+        <View style={s.brandRow}>
+          <Image source={require("@/assets/images/logo.png")} style={s.logo} />
+          <View>
+            <Txt v="title" style={s.wordmark}>SIGHTRA</Txt>
+            <Txt v="mono" style={s.tagline}>HASSASİYET · PERFORMANS · DİSİPLİN</Txt>
           </View>
-          <TextInput
-            style={styles.input}
-            placeholder="Şifreni gir"
-            placeholderTextColor="#657087"
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry={!showPassword}
-            autoCapitalize="none"
-            autoCorrect={false}
-            maxLength={64}
-            returnKeyType={isRegister ? "next" : "go"}
-            onSubmitEditing={isRegister ? undefined : handleSubmit}
-          />
+        </View>
+
+        <Txt v="display" style={s.headline}>
+          {isRegister ? "Hesabını\noluştur." : "Hoş geldin,\nokçu."}
+        </Txt>
+        <Txt v="caption" style={s.subline}>
+          {isRegister
+            ? "Hesabın ve antrenman kayıtların bu cihazda saklanır."
+            : "Devam etmek için hesabınla giriş yap."}
+        </Txt>
+
+        <View style={s.tabs}>
+          {(["login", "register"] as Mode[]).map((item) => {
+            const active = mode === item;
+
+            return (
+              <Pressable key={item} onPress={() => switchMode(item)} style={[s.tab, active && s.tabActive]}>
+                <Txt v="heading" color={active ? c.text : c.textMuted} style={{ fontSize: 14 }}>
+                  {item === "login" ? "Giriş yap" : "Kayıt ol"}
+                </Txt>
+              </Pressable>
+            );
+          })}
+        </View>
+
+        <View style={s.form}>
+          <View>
+            <Txt v="label">Kullanıcı adı</Txt>
+            <TextInput
+              style={field("username")}
+              value={username}
+              onChangeText={setUsername}
+              onFocus={() => setFocused("username")}
+              onBlur={() => setFocused(null)}
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={24}
+              returnKeyType="next"
+              placeholder="kullanici.adi"
+              placeholderTextColor={c.textMuted}
+            />
+          </View>
+
+          <View>
+            <View style={s.labelRow}>
+              <Txt v="label">Şifre</Txt>
+              <Pressable onPress={() => setShowPassword((value) => !value)} hitSlop={10}>
+                <Txt v="label" color={c.blue}>{showPassword ? "Gizle" : "Göster"}</Txt>
+              </Pressable>
+            </View>
+            <TextInput
+              style={field("password")}
+              value={password}
+              onChangeText={setPassword}
+              onFocus={() => setFocused("password")}
+              onBlur={() => setFocused(null)}
+              secureTextEntry={!showPassword}
+              autoCapitalize="none"
+              autoCorrect={false}
+              maxLength={64}
+              returnKeyType={isRegister ? "next" : "go"}
+              onSubmitEditing={isRegister ? undefined : handleSubmit}
+              placeholder="••••••"
+              placeholderTextColor={c.textMuted}
+            />
+          </View>
 
           {isRegister && (
-            <>
-              <Text style={styles.label}>ŞİFRE TEKRAR</Text>
+            <View>
+              <Txt v="label">Şifre tekrar</Txt>
               <TextInput
-                style={styles.input}
-                placeholder="Şifreni tekrar gir"
-                placeholderTextColor="#657087"
+                style={field("confirm")}
                 value={confirm}
                 onChangeText={setConfirm}
+                onFocus={() => setFocused("confirm")}
+                onBlur={() => setFocused(null)}
                 secureTextEntry={!showPassword}
                 autoCapitalize="none"
                 autoCorrect={false}
                 maxLength={64}
                 returnKeyType="go"
                 onSubmitEditing={handleSubmit}
+                placeholder="••••••"
+                placeholderTextColor={c.textMuted}
               />
-            </>
+            </View>
           )}
 
-          {error && <Text style={styles.error}>{error}</Text>}
+          {error && (
+            <View style={s.error}>
+              <Icon name="close" size={14} color={c.red} strokeWidth={2.2} />
+              <Txt v="caption" color={c.red} style={{ flex: 1 }}>{error}</Txt>
+            </View>
+          )}
 
-          <TouchableOpacity
-            style={[styles.button, busy && styles.buttonBusy]}
-            activeOpacity={0.8}
-            onPress={handleSubmit}
+          <Button
+            label={busy ? "Bekleyin" : isRegister ? "Hesap oluştur" : "Giriş yap"}
+            icon="arrow"
             disabled={busy}
-          >
-            {busy ? (
-              <ActivityIndicator color="#FFFFFF" />
-            ) : (
-              <Text style={styles.buttonText}>
-                {isRegister ? "HESAP OLUŞTUR" : "GİRİŞ YAP"}
-              </Text>
-            )}
-          </TouchableOpacity>
+            onPress={handleSubmit}
+            style={s.submit}
+          />
         </View>
-
-        <Text style={styles.footerText}>ODAKLAN • GELİŞ • İLERLE</Text>
       </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
-const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: "#080D18",
-  },
-  centered: {
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  content: {
-    flexGrow: 1,
-    paddingHorizontal: 28,
-    paddingVertical: 50,
-    justifyContent: "center",
-  },
-  logoContainer: {
-    alignItems: "center",
-    marginBottom: 34,
-  },
-  logo: {
-    width: 92,
-    height: 92,
-    borderRadius: 24,
-    marginBottom: 16,
-  },
-  brand: {
-    color: "#FFFFFF",
-    fontSize: 28,
-    fontWeight: "800",
-    letterSpacing: 5,
-  },
-  tagline: {
-    color: "#66809F",
-    fontSize: 9,
-    letterSpacing: 2,
-    marginTop: 9,
-  },
-  modeSwitch: {
-    flexDirection: "row",
-    backgroundColor: "#101827",
-    borderWidth: 1,
-    borderColor: "#26354B",
-    borderRadius: 12,
-    padding: 4,
-    marginBottom: 28,
-  },
-  modeTab: {
-    flex: 1,
-    height: 40,
-    borderRadius: 9,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  modeTabActive: {
-    backgroundColor: "#1976E8",
-  },
-  modeText: {
-    color: "#8492A8",
-    fontSize: 13,
-    fontWeight: "700",
-  },
-  modeTextActive: {
-    color: "#FFFFFF",
-  },
-  heading: {
-    marginBottom: 26,
-  },
-  welcome: {
-    color: "#FFFFFF",
-    fontSize: 28,
-    fontWeight: "700",
-    marginBottom: 10,
-  },
-  description: {
-    color: "#8492A8",
-    fontSize: 13,
-    lineHeight: 19,
-  },
-  form: {
-    gap: 12,
-  },
-  label: {
-    color: "#8EA6C5",
-    fontSize: 10,
-    fontWeight: "700",
-    letterSpacing: 1.5,
-  },
-  labelRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-  },
-  toggleText: {
-    color: "#43A5FF",
-    fontSize: 10,
-    fontWeight: "800",
-    letterSpacing: 1,
-  },
-  input: {
-    height: 56,
-    borderWidth: 1,
-    borderColor: "#26354B",
-    borderRadius: 12,
-    backgroundColor: "#101827",
-    paddingHorizontal: 17,
-    color: "#FFFFFF",
-    fontSize: 14,
-  },
-  error: {
-    color: "#EF476F",
-    fontSize: 12,
-    lineHeight: 18,
-  },
-  button: {
-    height: 58,
-    backgroundColor: "#1976E8",
-    borderRadius: 12,
-    alignItems: "center",
-    justifyContent: "center",
-    marginTop: 10,
-  },
-  buttonBusy: {
-    opacity: 0.7,
-  },
-  buttonText: {
-    color: "#FFFFFF",
-    fontSize: 13,
-    fontWeight: "800",
-    letterSpacing: 2,
-  },
-  footerText: {
-    color: "#52647D",
-    fontSize: 9,
-    letterSpacing: 2,
-    textAlign: "center",
-    marginTop: 40,
-  },
-});
+const makeStyles = (c: Palette) =>
+  StyleSheet.create({
+    screen: { flex: 1, backgroundColor: c.bg },
+    centered: { alignItems: "center", justifyContent: "center" },
+    art: { position: "absolute", top: -150, right: -170 },
+    content: { flexGrow: 1, paddingHorizontal: space.xl },
+    brandRow: { flexDirection: "row", alignItems: "center", gap: space.md, marginBottom: 56 },
+    logo: { width: 46, height: 46, borderRadius: 10 },
+    wordmark: { fontFamily: fonts.ui.extra, fontSize: 22, lineHeight: 26, letterSpacing: 1.2 },
+    tagline: { fontSize: 9, marginTop: 2 },
+    headline: { fontSize: 38, lineHeight: 42 },
+    subline: { marginTop: space.sm },
+    tabs: { flexDirection: "row", gap: space.xl, marginTop: space.xxl, borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: c.border },
+    tab: { paddingBottom: space.md, marginBottom: -1, borderBottomWidth: 2, borderBottomColor: "transparent" },
+    tabActive: { borderBottomColor: c.blue },
+    form: { marginTop: space.xl, gap: space.xl },
+    labelRow: { flexDirection: "row", justifyContent: "space-between", alignItems: "center" },
+    input: {
+      height: 50,
+      borderBottomWidth: 2,
+      borderBottomColor: c.border,
+      color: c.text,
+      fontFamily: fonts.tech.regular,
+      fontSize: 16,
+    },
+    inputFocused: { borderBottomColor: c.blue },
+    error: { flexDirection: "row", gap: space.sm, alignItems: "flex-start" },
+    submit: { marginTop: space.sm },
+  });

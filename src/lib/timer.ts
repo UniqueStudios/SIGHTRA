@@ -199,11 +199,12 @@ export function buildPlan(config: TimerConfig): TimerPlan {
 export function phaseAt(
   plan: TimerPlan,
   elapsedMs: number,
-): { phase: TimerPhase; seconds: number } {
+): { phase: TimerPhase; seconds: number; fraction: number } {
   if (elapsedMs < plan.prepMs) {
     return {
       phase: "prep",
       seconds: Math.ceil((plan.prepMs - elapsedMs) / 1000),
+      fraction: elapsedMs / plan.prepMs,
     };
   }
 
@@ -214,10 +215,11 @@ export function phaseAt(
     return {
       phase: warn ? "warn" : "shoot",
       seconds: Math.ceil(remaining / 1000),
+      fraction: (elapsedMs - plan.prepMs) / (plan.shootEndMs - plan.prepMs),
     };
   }
 
-  return { phase: "done", seconds: 0 };
+  return { phase: "done", seconds: 0, fraction: 1 };
 }
 
 /** 125 → "2:05", 45 → "45" */

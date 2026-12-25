@@ -1,3 +1,4 @@
+import type { ScoreTone } from "../theme/palette";
 import type { TrainingRecord } from "./storage";
 
 // ---------------------------------------------------------------------------
@@ -11,35 +12,27 @@ export type ScoreOption = {
   value: number;
   x?: boolean;
   label?: string;
-  color: string;
-  edge: string;
-  textColor: string;
+  /** Renk temadan okunur: palette.score[tone] */
+  tone: ScoreTone;
 };
 
 // Dünya Okçuluk hedef renkleri: 10-9 sarı, 8-7 kırmızı, 6-5 mavi,
 // 4-3 siyah, 2-1 beyaz. Isabet etmeyen ok (M) 0 puandır.
 export const scoreOptions: ScoreOption[] = [
-  { value: 10, color: "#F2C200", edge: "#A98A00", textColor: "#1A1400" },
-  { value: 9, color: "#F2C200", edge: "#A98A00", textColor: "#1A1400" },
-  { value: 8, color: "#E53935", edge: "#9A2420", textColor: "#FFFFFF" },
-  { value: 7, color: "#E53935", edge: "#9A2420", textColor: "#FFFFFF" },
-  { value: 6, color: "#1976D2", edge: "#0F4A87", textColor: "#FFFFFF" },
-  { value: 5, color: "#1976D2", edge: "#0F4A87", textColor: "#FFFFFF" },
-  { value: 4, color: "#2B2B2B", edge: "#6A6A6A", textColor: "#FFFFFF" },
-  { value: 3, color: "#2B2B2B", edge: "#6A6A6A", textColor: "#FFFFFF" },
-  { value: 2, color: "#F0F0F0", edge: "#A5A5A5", textColor: "#111111" },
-  { value: 1, color: "#F0F0F0", edge: "#A5A5A5", textColor: "#111111" },
-  { value: 0, label: "M", color: "#8039B8", edge: "#53247B", textColor: "#FFFFFF" },
+  { value: 10, tone: "gold" },
+  { value: 9, tone: "gold" },
+  { value: 8, tone: "red" },
+  { value: 7, tone: "red" },
+  { value: 6, tone: "blue" },
+  { value: 5, tone: "blue" },
+  { value: 4, tone: "black" },
+  { value: 3, tone: "black" },
+  { value: 2, tone: "white" },
+  { value: 1, tone: "white" },
+  { value: 0, label: "M", tone: "miss" },
 ];
 
-export const X_OPTION: ScoreOption = {
-  value: 10,
-  x: true,
-  label: "X",
-  color: "#FFD84D",
-  edge: "#B8860B",
-  textColor: "#1A1400",
-};
+export const X_OPTION: ScoreOption = { value: 10, x: true, label: "X", tone: "x" };
 
 /** X tuşu her zaman ilk sırada, ardından en az `minimum` puanlı bölgeler ve M. */
 export const optionsFromMinimum = (minimum: number): ScoreOption[] => [
@@ -363,3 +356,24 @@ export function trainingStreaks(records: TrainingRecord[], now = new Date()) {
 
   return { current, longest, trainingDays: days.length };
 }
+
+const toneOf = (value: number): ScoreTone =>
+  value >= 9 ? "gold" : value >= 7 ? "red" : value >= 5 ? "blue" : value >= 3 ? "black" : value >= 1 ? "white" : "miss";
+
+/** Puanlı antrenmanlardaki tüm okların renk bölgelerine göre dağılımı. */
+export function scoreDistribution(records: TrainingRecord[]) {
+  const counts: Record<string, number> = {
+    gold: 0, red: 0, blue: 0, black: 0, white: 0, miss: 0,
+  };
+
+  for (const record of records.filter(isScored)) {
+    for (const value of record.scores) counts[toneOf(value)] += 1;
+  }
+
+  return (["gold", "red", "blue", "black", "white", "miss"] as ScoreTone[]).map((tone) => ({
+    tone,
+    count: counts[tone],
+  }));
+}
+
+export type Summary = ReturnType<typeof summarize>;

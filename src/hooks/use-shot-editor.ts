@@ -37,10 +37,17 @@ export function useShotEditor(goal: number | null = null) {
     }
   };
 
+  /** Seçili okun puanını değiştirir (dijital hakem sonucu için). */
+  const replaceSelected = (shot: Shot) => {
+    if (selected === null) return;
+    setShots((previous) => previous.map((item, index) => (index === selected ? shot : item)));
+    setSelected(null);
+  };
+
   const reset = (next: Shot[] = []) => {
     setShots(next);
     setSelected(null);
   };
 
-  return { shots, selected, setSelected, press, remove, reset };
+  return { shots, selected, setSelected, press, remove, replaceSelected, reset };
 }
